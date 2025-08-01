@@ -3,6 +3,7 @@ import os
 import subprocess
 from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import re
 
 # Settings
 HISTORY_FILE = 'histori-tontonan.json'
@@ -29,29 +30,43 @@ video_entries = [
 
 print(f"Found {len(video_entries)} videos in the last 2 weeks.")
 
+def sanitize_filename(title):
+    # Remove invalid filename characters
+    return re.sub(r'[\\/*?:"<>|]', '_', title)
+
+def subtitle_exists(title):
+    base = os.path.join(output_folder, sanitize_filename(title))
+    for ext in ['.en.vtt', '.en.srt', '.vtt', '.srt']:
+        if os.path.exists(base + ext):
+            return True
+    return False
+
 def download_subtitle(entry):
-    url = entry['titleUrl']
     title = entry['title']
+    url = entry['titleUrl']
+    safe_title = sanitize_filename(title)
+    if subtitle_exists(title):
+        print(f"Subtitle already exists for: {title}")
+        return
     print(f"Downloading subtitles for: {title}")
     result = subprocess.run([
         'yt-dlp',
         '--write-auto-sub',
         '--sub-lang', LANG,
         '--skip-download',
-        '--output', os.path.join(output_folder, '%(title)s.%(ext)s'),
+        '--output', os.path.join(output_folder, f'{safe_title}.%(ext)s'),
         url
     ], capture_output=True, text=True)
     if result.returncode != 0:
         print(f"Failed to download subtitles for: {title}\n{result.stderr}")
 
 try:
-    with ThreadPoolExecutor(max_workers=8) as executor:
+    with ThreadPoolExecutor(max_workers=2) as executor:
         futures = [executor.submit(download_subtitle, entry) for entry in video_entries]
         for future in as_completed(futures):
             pass  # Output is handled in download_subtitle
 except KeyboardInterrupt:
     print("\nDownload interrupted by user. Exiting gracefully...")
-    # No need to call executor.shutdown() explicitly; context manager handles it.
 except Exception as e:
     print(f"An error occurred: {e}")
 
